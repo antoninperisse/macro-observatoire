@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observatoire macro</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Aller au contenu</a>
+<header class="top">
+  <div class="brand"><img src="icon.svg" alt="" width="26" height="26"><span>Observatoire macro</span></div>
+  <nav aria-label="Sections">
+    <a href="#/jour">Aujourd'hui</a>
+    <a href="#/historique">Historique</a>
+    <a href="#/verification">Vérification</a>
+    <a href="#/configuration">Configuration</a>
+  </nav>
+  <div class="actions">
+    <span class="sim">Simulation</span>
+    <button id="run" class="primary" type="button">Lancer l'analyse</button>
+  </div>
+</header>
+<div id="demo" class="demo" hidden>
+  <strong>Données fictives.</strong> Tu regardes la démonstration : ni ces cours ni ces résultats ne sont réels.
+  <a href="#/configuration">Passer aux données réelles</a>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<main id="main" tabindex="-1"></main>
+<footer>
+  Hypothèses issues de règles simples, incertaines par nature. Ce n'est pas un conseil financier et
+  les résultats passés ne préjugent pas des suivants. L'application ne peut passer aucun ordre.
+</footer>
+<div id="tip" class="tip" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

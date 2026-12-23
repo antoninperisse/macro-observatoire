@@ -1,0 +1,31 @@
+[project]
+name = "macro-observatoire"
+version = "0.1.0"
+description = "Observatoire macro : hypotheses de marche quotidiennes, verifiees apres coup (simulation uniquement)"
+requires-python = ">=3.11"   # teste sur 3.13
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "httpx>=0.27",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "tzdata>=2024.1",        # Windows n'a pas de base de fuseaux horaires
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.2", "ruff>=0.5"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/observatoire"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]

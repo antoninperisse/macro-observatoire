@@ -1,0 +1,57 @@
+name: Avis quotidien
+
+on:
+  schedule:
+    # Heures UTC. L'application verifie elle-meme l'heure de Paris : un passage trop tot ne fait
+    # rien, un passage de trop non plus. Les suivants servent aussi de nouvel essai.
+    - cron: "7 6,7,8 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = sources et Telegram, sans rien enregistrer"
+        type: choice
+        options: [test, analyse]
+        default: test
+
+permissions:
+  contents: write
+
+concurrency:
+  group: avis-quotidien
+
+jobs:
+  avis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -q -e .
+
+      - name: Tester les sources et Telegram
+        if: inputs.mode == 'test'
+        run: python -m observatoire.cloud --test
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - name: Analyser et notifier
+        if: inputs.mode != 'test'
+        run: python -m observatoire.cloud
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      # Meme si le message a echoue, l'avis publie doit etre conserve.
+      - name: Enregistrer l'historique
+        if: always() && inputs.mode != 'test'
+        run: |
+          git config user.name "observatoire"
+          git config user.email "observatoire@users.noreply.github.com"
+          mkdir -p historique && git add historique
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Historique du $(TZ=Europe/Paris date +%d/%m/%Y)"
+          git pull -q --rebase --autostash
+          git push -q

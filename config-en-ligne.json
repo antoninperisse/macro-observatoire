@@ -1,0 +1,10 @@
+{
+  "data_mode": "live",
+  "schedule_enabled": true,
+  "schedule_time": "08:00",
+  "timezone": "Europe/Paris",
+  "horizon_days": 7,
+  "notify_enabled": true,
+  "assets": ["sp500", "cac40", "ust", "eurusd", "gold", "brent", "btc"],
+  "sources": ["yahoo", "frankfurter", "ecb", "treasury", "bls", "coingecko"]
+}
