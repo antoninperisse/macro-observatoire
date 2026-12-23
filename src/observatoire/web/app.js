@@ -17,8 +17,16 @@ function add(el, props, kids) {
 const h = (tag, props, ...kids) => add(document.createElement(tag), props, kids);
 const s = (tag, props, ...kids) => add(document.createElementNS(SVG, tag), props, kids);
 
+// Version en ligne : memes ecrans, reponses figees dans data/, rien a lancer ni a regler.
+const STATIC = "static" in document.documentElement.dataset;
 async function api(path, method = "GET", body) {
   let res;
+  if (STATIC) {
+    res = await fetch(`data/${path.replace("?month=", "-")}.json`, { cache: "no-cache" }).catch(() => null);
+    if (!res) throw new Error("Connexion impossible. Vérifie ta connexion internet.");
+    if (!res.ok) throw new Error("Cette page n'existe pas dans le suivi en ligne.");
+    return res.json();
+  }
   try {
     res = await fetch("/api/" + path, {
       method, headers: method === "GET" ? {} : { "X-Observatoire": "1", "Content-Type": "application/json" },
@@ -113,8 +121,7 @@ const table = (head, rows) => h("div", { class: "scroll" }, h("table", {},
 
 // -- Vue quotidienne ---------------------------------------------------
 function verdict(p) {
-  if (p.confirmed == null) return null;
-  return p.confirmed ? h("span", { class: "ok" }, "✓ Confirmée") : h("span", { class: "bad" }, "✕ Infirmée");
+  return p.confirmed ? h("span", { class: "ok" }, "✓ Exact") : h("span", { class: "bad" }, "✕ Inexact");
 }
 
 function assetRow(p, obs) {
@@ -134,10 +141,9 @@ function assetRow(p, obs) {
           h("td", {}, g.label), h("td", {}, g.text),
           h("td", { class: "r" }, g.value == null ? h("span", { class: "warn" }, "Manquant")
             : g.value > 0.05 ? "Favorable" : g.value < -0.05 ? "Défavorable" : "Sans effet"))))))),
-    h("div", {}, zone(p), h("div", { class: "small muted" }, `Zone neutre : ±${nf(p.band_pct)} %`),
-      h("div", { class: "small muted" }, p.evaluated_at
-        ? [verdict(p), ` : ${nf(p.return_pct, 1, true)} % au ${day(p.result_date)}`]
-        : p.due_date < today ? `Échue le ${day(p.due_date)}, résultat en attente` : `À vérifier après le ${day(p.due_date)}`)));
+    h("div", {}, trade(p), h("div", { class: "small", style: "margin-top:4px" }, goals(p)),
+      h("div", { class: "small muted", style: "margin-top:4px" }, p.closed_at ? [VERDICT[p.won ? "won" : "lost"](), ` : ${ending(p)}`]
+        : p.due_date < today ? `Échue le ${day(p.due_date)}, résultat en attente` : `En cours jusqu'au ${day(p.due_date)}`)));
 }
 
 function runView(run, latest) {
@@ -174,7 +180,7 @@ function runView(run, latest) {
     h("section", {}, h("h2", {}, "Hypothèses par marché"),
       h("div", { class: "list" }, Object.entries(cats).map(([c, rows]) => [h("div", { class: "group" }, c), rows])),
       h("p", { class: "small muted", style: "margin-top:10px;max-width:90ch" },
-        "La barre colorée montre où le cours devrait finir pour que l'hypothèse soit confirmée ; le trait vertical est le cours de référence. La confiance mesure l'accord entre les signaux, pas une probabilité de réussite.")),
+        "Take profit et stop loss sont simulés : ils servent à noter la prévision, aucun ordre n'est passé. Sur la barre, le côté vert mène au gain, le côté rouge à la perte, et le trait fin est le cours de référence. La confiance mesure l'accord entre les signaux, pas une probabilité de réussite.")),
     h("section", {}, h("h2", {}, "Indicateurs macroéconomiques observés"),
       table(["Indicateur", ">Valeur", "Date de la donnée", "Récupérée le", "Source", "État"], macros.map((o) => h("tr", {},
         h("td", {}, nameOf(o.series_id)), h("td", { class: "r num" }, o.last_value == null ? "–" : price(o.series_id, o.last_value)),
@@ -191,24 +197,131 @@ async function viewDay(id) {
   return h("div", { class: "empty" }, h("h1", {}, "Aucune analyse pour le moment"),
     h("p", { class: "lead" }, "Lance la première analyse pour récupérer les données du jour et enregistrer tes premières hypothèses. Compte jusqu'à une minute."),
     S.last_attempt && !S.last_attempt.ok && h("p", { class: "notice" }, "Dernier essai : " + S.last_attempt.message),
-    h("button", { class: "primary", type: "button", onclick: runNow }, "Lancer l'analyse"));
+    !STATIC && h("button", { class: "primary", type: "button", onclick: runNow }, "Lancer l'analyse"));
 }
 
-// -- Historique --------------------------------------------------------
-async function viewHistory() {
-  const runs = await api("runs");
-  return [h("h1", {}, "Historique des avis"),
-    h("p", { class: "muted" }, "Chaque avis est conservé avec les données utilisées. Rien ne peut être modifié ni supprimé après publication."),
-    h("section", {}, runs.length ? table(["Publié le", "Déclenchement", "Horizon", ">Haussiers", ">Neutres", ">Baissiers", "Confiance", "Vérification", ""],
-      runs.map((r) => h("tr", { class: "click", onclick: () => { location.hash = "#/avis/" + r.id; } },
-        h("td", { class: "num" }, when(r.issued_at)),
-        h("td", {}, { manual: "Manuel", scheduled: "Planifié", demo: "Démonstration" }[r.trigger]),
-        h("td", {}, horizon(r.horizon_days)),
-        h("td", { class: "r num" }, r.up), h("td", { class: "r num" }, r.flat), h("td", { class: "r num" }, r.down),
-        h("td", {}, r.confidence),
-        h("td", {}, r.evaluated ? `${r.confirmed} confirmée(s) sur ${r.evaluated} vérifiée(s)` : h("span", { class: "muted" }, "En attente")),
-        h("td", {}, h("a", { href: "#/avis/" + r.id }, "Ouvrir")))))
-      : h("p", { class: "empty muted" }, "L'historique se remplira à la première analyse."))];
+// -- Historique et calendrier -------------------------------------------
+const VERDICT = {
+  won: () => h("span", { class: "ok" }, "✓ Gagnée"),
+  lost: () => h("span", { class: "bad" }, "✕ Perdue"),
+  pending: () => h("span", { class: "wait" }, "… En cours"),
+};
+const REASON = { tp: "take profit atteint", sl: "stop loss atteint", horizon: "échéance" };
+const plural = (n, one, many = one + "s") => `${n} ${n > 1 ? many : one}`;
+const balance = (t) => [t.won && plural(t.won, "gagnée"), t.lost && plural(t.lost, "perdue"), t.pending && `${t.pending} en cours`].filter(Boolean).join(", ");
+const longDate = (iso, opt) => new Intl.DateTimeFormat("fr-FR", { ...opt, timeZone: "UTC" }).format(new Date(iso + "T12:00:00Z"));
+const shift = (month, n) => { const [y, m] = month.split("-").map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
+
+// Niveaux simules : meme dessin avant et apres le resultat.
+function trade(p, W = 240) {
+  const done = p.exit_pct != null, tp = p.tp_pct, sl = p.sl_pct;
+  const max = Math.max(sl * 1.35, Math.abs(p.exit_pct ?? 0) * 1.1), H = 26;
+  const x = (v) => W / 2 + v / max * (W / 2 - 7), side = { up: 1, down: -1, flat: 0 }[p.scenario];
+  const label = (side ? `Take profit à ${nf(side * tp, 1, true)} %, stop loss à ${nf(-side * sl, 1, true)} %` : `Couloir de −${nf(sl)} à +${nf(sl)} %`)
+    + (done ? `. Résultat : ${nf(p.exit_pct, 1, true)} %` : "");
+  const bar = (a, b, fill) => s("rect", { x: x(Math.min(a, b)), width: Math.abs(x(a) - x(b)), y: 9, height: 8, fill });
+  const post = (v, fill) => s("rect", { x: x(v) - 1.5, width: 3, y: 4, height: 18, fill });
+  return s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label,
+    onpointermove: (e) => showTip(e, label), onpointerleave: hideTip },
+  s("rect", { width: W, height: H, fill: "transparent" }), s("rect", { x: 6, width: W - 12, y: 9, height: 8, rx: 2, fill: "var(--band)" }),
+  side ? [bar(0, side * tp, "var(--win)"), bar(0, -side * sl, "var(--loss)"), post(side * tp, "var(--ok-ink)"), post(-side * sl, "var(--bad-ink)")]
+    : [bar(-sl, sl, "var(--win)"), post(-sl, "var(--bad-ink)"), post(sl, "var(--bad-ink)")],
+  s("line", { x1: x(0), x2: x(0), y1: 5, y2: 21, stroke: "var(--ink)", "stroke-width": 1 }),
+  done && s("circle", { cx: x(p.exit_pct), cy: 13, r: 6, fill: "var(--ink)", stroke: "var(--surface)", "stroke-width": 2 }));
+}
+const goals = (p) => p.scenario === "flat"
+  ? h("dl", { class: "goals num" }, h("div", {}, h("dt", {}, "Couloir"), h("dd", {}, `${price(p.asset_id, p.low)} à ${price(p.asset_id, p.high)}`)), h("div", {}, h("dt", {}, "Sortie"), h("dd", {}, `±${nf(p.sl_pct, 2)} % = perdue`)))
+  : h("dl", { class: "goals num" }, h("div", {}, h("dt", {}, "Take profit"), h("dd", {}, `${price(p.asset_id, p.tp)} (${nf(p.scenario === "up" ? p.tp_pct : -p.tp_pct, 2, true)} %)`)),
+    h("div", {}, h("dt", {}, "Stop loss"), h("dd", {}, `${price(p.asset_id, p.sl)} (${nf(p.scenario === "up" ? -p.sl_pct : p.sl_pct, 2, true)} %)`)));
+const ending = (p) => `${nf(p.exit_pct, 2, true)} % au ${day(p.exit_date)}, ${p.reason === "sl" && p.scenario === "flat" ? "sortie du couloir" : p.reason === "horizon" && p.scenario === "flat" ? "resté dans le couloir" : REASON[p.reason]}`;
+
+function calendar(d, selected) {
+  const [y, m] = d.month.split("-").map(Number);
+  const count = new Date(Date.UTC(y, m, 0)).getUTCDate(), lead = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7;
+  const cells = Array.from({ length: lead }, () => h("div", {}));
+  for (let n = 1; n <= count; n++) {
+    const iso = `${d.month}-${String(n).padStart(2, "0")}`, t = d.days[iso];
+    const text = t ? balance(t) : iso > d.today ? "à venir" : "aucune prévision";
+    cells.push(h(t ? "a" : "div", { class: `cell ${t ? t.color : iso > d.today ? "future" : "gray none"}`,
+      href: t && `#/historique/${d.month}/${iso}`, "aria-current": iso === selected && "date",
+      "aria-label": `${longDate(iso, { dateStyle: "full" })} : ${text}`, role: t ? null : "img" },
+    h("span", { class: iso === d.today ? "n today" : "n" }, n),
+    t && h("span", { class: "marks num", "aria-hidden": "true" },
+      t.won > 0 && h("b", {}, "✓ " + t.won), t.lost > 0 && h("b", {}, "✕ " + t.lost), t.pending > 0 && h("span", {}, "… " + t.pending))));
+  }
+  const nav = (n, label, off) => off ? h("span", { class: "step off", "aria-hidden": "true" }, label)
+    : h("a", { class: "step", href: "#/historique/" + shift(d.month, n) }, label);
+  return h("div", { class: "cal" },
+    h("div", { class: "calhead" }, nav(-1, ["‹ ", h("span", { class: "wide" }, "Mois "), "précédent"], d.month <= d.first_month),
+      h("h2", {}, longDate(d.month + "-01", { month: "long", year: "numeric" })), nav(1, [h("span", { class: "wide" }, "Mois "), "suivant ›"], d.month >= d.last_month)),
+    h("div", { class: "grid dow", "aria-hidden": "true" }, ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"].map((x) => h("div", {}, x))),
+    h("div", { class: "grid" }, cells));
+}
+
+function dayCard(p) {
+  const link = (url, text) => url ? h("a", { href: url, target: "_blank", rel: "noreferrer" }, text) : text;
+  const late = p.due_date < new Date().toISOString().slice(0, 10);
+  return h("article", { class: "asset followed" },
+    h("div", {}, h("h3", {}, S.assets[p.asset_id].name), h("div", { style: "margin-top:4px" }, scen(p.scenario)),
+      h("div", { class: "small muted" }, `Horizon ${horizon(p.horizon_days)}, confiance ${p.confidence}`)),
+    h("div", {}, h("p", {}, tie(p.rationale)),
+      p.levels_late && h("p", { class: "small muted", style: "margin-top:6px" }, "Avis publié avant l'ajout des niveaux : ils sont calculés avec la même formule, à partir de la volatilité enregistrée ce jour-là."),
+      !p.repeat && !p.counted && h("p", { class: "small muted", style: "margin-top:6px" }, "Même clôture de référence qu'un jour précédent : non comptée dans le taux de réussite.")),
+    h("div", {}, h("div", {}, VERDICT[p.verdict]()), trade(p),
+      p.closed_at ? h("p", { class: "small" }, ending(p)) : h("p", { class: "small muted" }, late ? `Échéance du ${day(p.due_date)} passée, clôture encore manquante.` : `Échéance le ${day(p.due_date)}.`)),
+    h("div", { class: "small" }, goals(p), h("dl", { class: "proof" },
+      h("div", {}, h("dt", {}, "Référence"), h("dd", { class: "num" }, `${price(p.asset_id, p.ref_value)}, clôture du ${day(p.ref_date)}`), h("dd", { class: "muted" }, link(p.url, p.source), `, lue le ${when(p.fetched_at)}`)),
+      p.closed_at && h("div", {}, h("dt", {}, "Résultat"), h("dd", { class: "num" }, `${price(p.asset_id, p.exit_value)}, clôture du ${day(p.exit_date)}`), h("dd", { class: "muted" }, link(p.url, p.result_source), `, vérifié le ${when(p.closed_at)}`)))));
+}
+
+function dayDetail(d, iso) {
+  const t = d.days[iso];
+  if (!t) return h("section", { id: "detail" }, h("h2", {}, longDate(iso, { dateStyle: "full" })), h("p", { class: "muted" }, "Aucune prévision publiée ce jour-là."));
+  const first = t.rows.filter((r) => !r.repeat), again = t.rows.filter((r) => r.repeat), order = { won: 0, lost: 1, pending: 2 };
+  first.sort((a, b) => order[a.verdict] - order[b.verdict]);
+  const runs = [...new Map(t.rows.map((r) => [r.run_id, r.issued_at]))];
+  return h("section", { id: "detail" }, h("h2", { tabindex: "-1" }, "Prévisions du " + longDate(iso, { dateStyle: "full" })),
+    h("p", {}, h("span", { class: "chip " + t.color }, { red: "Rouge", green: "Vert", gray: "Gris" }[t.color]), " ", h("strong", {}, balance(t)), ".",
+      t.color !== "gray" ? ` La majorité des ${first.length} prévisions est ${t.color === "green" ? "gagnante" : "perdante"}.`
+        : t.pending ? ` Il faut ${Math.floor(first.length / 2) + 1} résultats identiques sur ${first.length} pour colorer la journée.` : " Égalité : aucune majorité."),
+    h("p", { class: "small muted", style: "margin:4px 0 12px" }, "Toutes les données utilisées : ", runs.map(([id, at], i) => [i ? ", " : "", h("a", { href: "#/avis/" + id }, "avis de " + when(at, { timeStyle: "short" }))])),
+    h("div", { class: "list" }, first.map(dayCard)),
+    again.length > 0 && h("details", {}, h("summary", {}, `Voir ${plural(again.length, "prévision")} d'une analyse relancée le même jour, hors bilan`), h("div", { class: "list", style: "margin-top:10px" }, again.map(dayCard))));
+}
+
+async function viewHistory(month, iso) {
+  const d = await api("calendar" + (month ? "?month=" + encodeURIComponent(month) : "")), r = d.rule;
+  const published = Object.keys(d.days).sort();
+  const selected = iso?.startsWith(d.month) ? iso : published.at(-1);
+  const runs = (await api("runs")).filter((x) => published.some((k) => d.days[k].rows.some((q) => q.run_id === x.id)));
+  const T = d.total, M = d.month_total;
+  const stat = (v, label) => h("div", {}, h("strong", { class: "num" }, v), h("span", { class: "muted" }, label));
+  return [h("h1", {}, "Historique et suivi des prévisions"),
+    h("p", { class: "muted" }, "Une prévision enregistrée n'est jamais modifiée. Son résultat est enregistré à part, avec la date de vérification."),
+    h("div", { class: "score" }, stat(pct(T.rate), `de réussite, sur ${plural(T.won + T.lost, "terminée")}`),
+      stat(T.won, T.won > 1 ? "gagnées" : "gagnée"), stat(T.lost, T.lost > 1 ? "perdues" : "perdue"), stat(T.pending, "en cours")),
+    h("p", { class: "small muted", style: "margin-top:10px" }, `Depuis le début. Pour ce mois : ${balance(M) || "aucune prévision comptée"}`, M.rate != null && `, soit ${pct(M.rate)} de réussite`, "."),
+    h("section", { class: "follow" }, calendar(d, selected),
+      h("aside", {}, h("h2", {}, "Lire les couleurs"),
+        h("ul", { class: "legend" },
+          h("li", {}, h("i", { class: "cell green" }), "Majorité de prévisions gagnées"),
+          h("li", {}, h("i", { class: "cell red" }), "Majorité de prévisions perdues"),
+          h("li", {}, h("i", { class: "cell gray" }), "Pas encore de majorité, ou rien de publié")),
+        h("p", { class: "small muted" }, "Chaque case correspond au jour de publication : sa couleur change quand les résultats arrivent."),
+        h("h2", { style: "margin-top:22px" }, "Gagnée ou perdue ?"),
+        h("ul", { class: "rules small" },
+          h("li", {}, mark("up"), h("span", {}, h("strong", {}, "Hausse, "), mark("down"), h("strong", {}, " baisse : "), "gagnée si le take profit est atteint en premier, perdue si c'est le stop loss. À l'échéance, c'est le sens du mouvement qui tranche.")),
+          h("li", {}, mark("flat"), h("span", {}, h("strong", {}, "Neutre : "), "gagnée si le cours reste dans le couloir jusqu'à l'échéance, perdue s'il en sort."))),
+        h("p", { class: "small" }, `Take profit et stop loss sont à la même distance : ${nf(r.target_sigma)} fois la volatilité attendue sur l'horizon. Le couloir neutre fait ± ${nf(r.corridor_sigma, 0)} fois cette volatilité.`),
+        h("p", { class: "small muted", style: "margin-top:8px" }, `Les niveaux sont comparés aux cours de clôture, pas aux extrêmes en séance. Sans clôture dans les ${r.max_wait_days} jours suivant l'échéance, ou si la source a révisé la référence de plus de ${nf(r.max_revision_pct, 0)} %, la prévision n'est pas jugée.`))),
+    selected ? dayDetail(d, selected) : h("section", {}, h("p", { class: "muted" }, "Aucune prévision publiée ce mois-ci.")),
+    h("section", { class: "notice" }, h("strong", {}, "Ce que ce score ne dit pas. "),
+      "Une prévision passée juste ne garantit pas les suivantes. Un taux calculé sur peu de prévisions ne veut presque rien dire, et des avis quotidiens dont les horizons se chevauchent ne sont pas indépendants. Avec ces niveaux, des prévisions tirées au hasard gagneraient déjà environ une fois sur deux : seul un taux nettement supérieur, sur beaucoup de prévisions, aurait un sens. Les niveaux sont simulés, sans frais ni ordre réel."),
+    runs.length > 0 && h("section", {}, h("h2", {}, "Avis publiés ce mois-ci"), table(["Publié le", "Déclenchement", "Horizon", ">Haussiers", ">Neutres", ">Baissiers", "Confiance", ""],
+      runs.map((x) => h("tr", { class: "click", onclick: () => { location.hash = "#/avis/" + x.id; } },
+        h("td", { class: "num" }, when(x.issued_at)), h("td", {}, { manual: "Manuel", scheduled: "Planifié", demo: "Démonstration" }[x.trigger]),
+        h("td", {}, horizon(x.horizon_days)), h("td", { class: "r num" }, x.up), h("td", { class: "r num" }, x.flat), h("td", { class: "r num" }, x.down),
+        h("td", {}, x.confidence), h("td", {}, h("a", { href: "#/avis/" + x.id }, "Ouvrir"))))))];
 }
 
 // -- Verification ------------------------------------------------------
@@ -216,8 +329,8 @@ const pct = (v) => v == null ? "–" : nf(v * 100, 0) + " %";
 
 async function viewCheck() {
   const d = await api("evaluation"), st = d.stats;
-  const intro = [h("h1", {}, "Hypothèses et résultats"),
-    h("p", { class: "muted" }, "Une hypothèse n'est jugée qu'avec une clôture réellement publiée après l'échéance, par la même source.")];
+  const intro = [h("h1", {}, "Précision des scénarios"),
+    h("p", { class: "muted" }, "Test plus strict que le calendrier : à l'échéance, le cours a-t-il fini dans la zone annoncée (hausse, neutre ou baisse), sans tenir compte des take profit et stop loss ?")];
   const btn = h("button", { type: "button", onclick: async () => {
     btn.disabled = true; btn.textContent = "Vérification en cours…";
     try {
@@ -228,12 +341,13 @@ async function viewCheck() {
     } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = "Vérifier les échéances"; }
   } }, "Vérifier les échéances");
   const counts = h("p", { class: "small muted", style: "margin:14px 0" }, `${d.pending} hypothèse(s) pas encore à échéance, ${d.overdue} échue(s) sans donnée pour trancher.`);
+  if (STATIC) btn.hidden = true;
   if (!st.n) return [...intro, h("div", { class: "empty" }, h("p", { class: "lead" }, "Aucune hypothèse vérifiée pour l'instant. Les premiers résultats arriveront une fois l'horizon atteint."), counts, btn)];
 
   const filter = h("select", { onchange: () => draw() }, h("option", { value: "" }, "Tous les marchés"),
     Object.entries(S.assets).map(([id, a]) => h("option", { value: id }, a.name)));
   const result = h("select", { onchange: () => draw() }, h("option", { value: "" }, "Tous"),
-    h("option", { value: "1" }, "Confirmées"), h("option", { value: "0" }, "Infirmées"));
+    h("option", { value: "1" }, "Exacts"), h("option", { value: "0" }, "Inexacts"));
   const box = h("div", {});
   function draw() {
     const rows = d.rows.filter((r) => (!filter.value || r.asset_id === filter.value) && (!result.value || String(r.confirmed) === result.value));
@@ -245,13 +359,13 @@ async function viewCheck() {
       : h("p", { class: "muted" }, "Aucun résultat pour ce filtre."));
   }
   draw();
-  const bars = (obj, name) => table([name, "Taux de confirmation", ">Vérifiées"], Object.entries(obj).map(([k, v]) => h("tr", {},
+  const bars = (obj, name) => table([name, "Scénarios exacts", ">Vérifiés"], Object.entries(obj).map(([k, v]) => h("tr", {},
     h("td", {}, S.assets[k]?.name || "Confiance " + k),
     h("td", {}, h("div", { style: "display:flex;gap:10px;align-items:center" }, h("div", { class: "bar", style: "flex:1" }, h("i", { style: `width:${v.rate * 100}%` })), h("span", { class: "num" }, pct(v.rate)))),
     h("td", { class: "r num" }, v.n))));
   return [...intro,
     h("div", { class: "score" },
-      h("div", {}, h("strong", {}, pct(st.rate)), h("span", { class: "muted" }, "confirmées")),
+      h("div", {}, h("strong", {}, pct(st.rate)), h("span", { class: "muted" }, "scénarios exacts")),
       h("div", {}, h("strong", {}, pct(st.always_flat)), h("span", { class: "muted" }, "en répondant toujours « neutre »")),
       h("div", {}, h("strong", {}, st.n), h("span", { class: "muted" }, "vérifiées")),
       h("div", {}, h("strong", {}, nf(st.mean_abs_gap) + " pt"), h("span", { class: "muted" }, "écart moyen à la zone"))),
@@ -336,12 +450,18 @@ function toast(text, bad, stay) {
   const t = $("#toast"); t.textContent = text; t.className = "toast" + (bad ? " bad" : ""); t.hidden = false;
   clearTimeout(timer); if (!stay) timer = setTimeout(() => { t.hidden = true; }, 7000);
 }
-async function refresh() { S = await api("status"); $("#demo").hidden = S.mode !== "demo"; }
+async function refresh() {
+  S = await api("status"); $("#demo").hidden = S.mode !== "demo";
+  if (!STATIC) return;
+  const old = Date.now() - new Date(S.static) > 36 * 3600e3;
+  const tag = $(".sim"); tag.className = "sim shown" + (old ? " warn" : "");
+  tag.textContent = (old ? "! Pas de mise à jour depuis le " : "Mis à jour le ") + when(S.static);
+}
 
 let seq = 0;
 async function render() {
-  const mine = ++seq, [, page = "jour", id] = (location.hash || "#/jour").split("/");
-  const views = { jour: () => viewDay(), avis: () => viewDay(id), historique: viewHistory, verification: viewCheck, configuration: viewSettings };
+  const mine = ++seq, [, page = "jour", id, sub] = (location.hash || "#/jour").split("/");
+  const views = { jour: () => viewDay(), avis: () => viewDay(id), historique: () => viewHistory(id, sub), verification: viewCheck, configuration: STATIC ? undefined : viewSettings };
   for (const a of document.querySelectorAll("nav a")) {
     const on = a.hash === "#/" + (page === "avis" ? "historique" : page);
     on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
@@ -357,6 +477,7 @@ async function render() {
   }
 }
 
+if (STATIC) { $("#run").remove(); $('nav a[href="#/configuration"]').remove(); }
 const runBtn = $("#run");
 async function runNow() {
   runBtn.disabled = true; runBtn.textContent = "Analyse en cours…";
@@ -368,11 +489,21 @@ async function runNow() {
   } catch (e) { toast(e.message, true); await refresh().catch(() => {}); }
   runBtn.disabled = false; runBtn.textContent = "Lancer l'analyse";
 }
-runBtn.addEventListener("click", runNow);
-addEventListener("hashchange", async () => { await render(); scrollTo(0, 0); });
+runBtn?.addEventListener("click", runNow);
+addEventListener("hashchange", async (e) => {
+  const parts = (url) => (url.split("#")[1] || "").split("/");
+  const a = parts(e.oldURL), b = parts(e.newURL);
+  await render();
+  if (b[1] !== "historique" || a[1] !== "historique") scrollTo(0, 0);
+  else if (b[3]) {  // jour choisi dans le calendrier : amener son detail a l'ecran
+    const title = $("#detail h2");
+    title?.focus({ preventScroll: true });
+    title?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
+});
 // Une analyse planifiee peut etre publiee pendant que la page reste ouverte.
 setInterval(async () => {
-  const before = S?.last_attempt?.id;
-  try { await refresh(); if (S.last_attempt?.id !== before && /^(#\/jour)?$/.test(location.hash)) await render(); } catch { /* prochain essai */ }
-}, 60000);
+  const stamp = () => S?.static || S?.last_attempt?.id, before = stamp();
+  try { await refresh(); if (stamp() !== before && /^(#\/jour)?$/.test(location.hash)) await render(); } catch { /* prochain essai */ }
+}, STATIC ? 600000 : 60000);
 render();

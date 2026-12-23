@@ -56,6 +56,14 @@ def export_history(store: Store, root: Path) -> int:
     for at, rows in batches.items():
         new += _write(root / "verifications" / _name(at), rows)
 
+    batches = {}
+    for o in store.query("SELECT o.*, p.asset_id, r.issued_at run FROM outcomes o "
+                         "JOIN predictions p ON p.id=o.prediction_id "
+                         "JOIN runs r ON r.id=p.run_id ORDER BY o.id"):
+        batches.setdefault(o["closed_at"], []).append(_clean(o))
+    for at, rows in batches.items():
+        new += _write(root / "resultats" / _name(at), rows)
+
     for n in store.query("SELECT n.*, r.issued_at run FROM notifications n "
                          "JOIN runs r ON r.id=n.run_id WHERE n.kind='daily' ORDER BY n.id"):
         new += _write(root / "notifications" / _name(n["at"]), _clean(n))
@@ -72,7 +80,7 @@ def _files(root: Path, kind: str):
 
 def import_history(store: Store, root: Path) -> dict:
     """Ajoute a la base ce qui lui manque, sans rien modifier d'existant."""
-    added = {"runs": 0, "evaluations": 0, "notifications": 0}
+    added = {"runs": 0, "evaluations": 0, "outcomes": 0, "notifications": 0}
     runs = {r["issued_at"]: r["id"] for r in store.query("SELECT id, issued_at FROM runs")}
     keys = {r["schedule_key"] for r in store.query("SELECT schedule_key FROM runs")}
     try:
@@ -88,16 +96,17 @@ def import_history(store: Store, root: Path) -> dict:
 
         preds = {(p["run_id"], p["asset_id"]): p["id"]
                  for p in store.query("SELECT id, run_id, asset_id FROM predictions")}
-        done = {e["prediction_id"] for e in store.query("SELECT prediction_id FROM evaluations")}
-        for rows in _files(root, "verifications"):
-            for e in rows:
-                pid = preds.get((runs.get(e["run"]), e["asset_id"]))
-                if pid is None or pid in done:
-                    continue
-                store.add("evaluations", {"prediction_id": pid, **{
-                    k: v for k, v in e.items() if k not in ("run", "asset_id")}})
-                done.add(pid)
-                added["evaluations"] += 1
+        for folder, table in (("verifications", "evaluations"), ("resultats", "outcomes")):
+            done = {e["prediction_id"] for e in store.query(f"SELECT prediction_id FROM {table}")}
+            for rows in _files(root, folder):
+                for e in rows:
+                    pid = preds.get((runs.get(e["run"]), e["asset_id"]))
+                    if pid is None or pid in done:
+                        continue
+                    store.add(table, {"prediction_id": pid, **{
+                        k: v for k, v in e.items() if k not in ("run", "asset_id")}})
+                    done.add(pid)
+                    added[table] += 1
 
         sent = {(n["run_id"], n["at"]) for n in store.query("SELECT run_id, at FROM notifications")}
         for n in _files(root, "notifications"):

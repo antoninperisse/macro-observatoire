@@ -9,25 +9,33 @@ import httpx
 
 from observatoire.catalog import ASSETS
 from observatoire.config import Env
-from observatoire.model import LABELS, fr
+from observatoire.model import LABELS
 
 ICONS = {"up": "▲", "flat": "■", "down": "▼"}
 
 
-def build_message(run: dict, predictions: list[dict], problems: list[str], demo: bool) -> str:
+def build_message(run: dict, predictions: list[dict], problems: list[str], demo: bool,
+                  site: str = "") -> str:
     day = f"{run['issued_at'][8:10]}/{run['issued_at'][5:7]}/{run['issued_at'][:4]}"
     lines = [f"<b>{'[DÉMO, données fictives] ' if demo else ''}Observatoire macro, {day}</b>", ""]
     for p in predictions:
         lines.append(f"{ICONS[p['scenario']]} <b>{escape(ASSETS[p['asset_id']].name)}</b> : "
-                     f"{LABELS[p['scenario']]}, confiance {p['confidence']}, "
-                     f"zone neutre ±{fr(p['band_pct'])} %")
+                     f"{LABELS[p['scenario']]}, confiance {p['confidence']}")
+        a = ASSETS[p["asset_id"]]
+
+        def at(v: float, a=a) -> str:
+            return f"{v:,.{a.decimals}f}".replace(",", "\u202f").replace(".", ",")
+        lines.append(f"   couloir {at(p['low'])} à {at(p['high'])}" if p["scenario"] == "flat"
+                     else f"   TP {at(p['tp'])} · SL {at(p['sl'])}")
     for title, key in (("Favorable", "favorable"), ("Défavorable", "unfavorable")):
         if run[key]:
             lines += ["", f"<b>{title}</b>", *(f"· {escape(t)}" for t in run[key][:3])]
     if problems:
         lines += ["", f"⚠ Données manquantes ou périmées : {escape(', '.join(problems))}"]
-    lines += ["", (f"<i>Horizon {run['horizon_days']} j. Hypothèses incertaines en simulation, "
-                   "pas un conseil financier.</i>")]
+    lines += ["", (f"<i>Horizon {run['horizon_days']} j. TP et SL simulés, hypothèses "
+                   "incertaines, pas un conseil financier.</i>")]
+    if site:
+        lines += ["", f'<a href="{escape(site)}">Ouvrir le suivi</a>']
     return "\n".join(lines)
 
 

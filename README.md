@@ -1,8 +1,8 @@
 # Observatoire macro
 
 Chaque jour, l'application lit des données de marché et macroéconomiques publiques, publie un avis
-court (haussier, neutre ou baissier par marché), l'enregistre, puis vérifie plus tard s'il s'est
-confirmé.
+court (haussier, neutre ou baissier par marché), l'enregistre, puis vérifie plus tard si elle
+était juste.
 
 **Simulation uniquement.** Aucun ordre, aucun courtier, aucune transaction : ces fonctions
 n'existent pas dans le code. Les avis sont des hypothèses incertaines, pas des conseils financiers.
@@ -115,15 +115,58 @@ La **confiance** mesure l'accord entre les signaux. Ce n'est pas une probabilit�
 
 - La **zone neutre** est fixée à la publication : une demi-volatilité attendue sur l'horizon.
 - Le résultat est la première clôture publiée à l'échéance ou après, par la même source.
-- Verdict : confirmée si la variation tombe dans la zone annoncée. L'écart est la distance à cette
+- Scénario exact si la variation tombe dans la zone annoncée. L'écart est la distance à cette
   zone.
 - Sans clôture probante (panne, échéance trop ancienne, cours de référence révisé de plus de 2 %),
   l'hypothèse reste en attente.
-- Le taux de confirmation est comparé à la réponse « toujours neutre ».
+- Le taux de scénarios exacts est comparé à la réponse « toujours neutre ».
 - Relancer l'analyse sur les mêmes clôtures ajoute un avis à l'historique, mais ne compte pas deux
   fois.
 
 L'historique est en ajout seul : la base refuse toute modification ou suppression.
+
+## Take profit, stop loss et couleur du jour
+
+Chaque prévision reçoit à la publication des niveaux **simulés**, enregistrés avec elle. Ils servent
+à la noter : aucun ordre n'existe.
+
+| Scénario | Gagnée si | Perdue si |
+|---|---|---|
+| Hausse, baisse | le take profit est atteint en premier | le stop loss est atteint en premier |
+| Neutre | le cours reste dans le couloir jusqu'à l'échéance | il en sort |
+
+- Take profit et stop loss sont à 1,5 fois la volatilité attendue sur l'horizon, le couloir neutre à
+  ± 1 fois. Au hasard, ces largeurs donnent environ 50 % (hausse, baisse) et 55 % (neutre) de gains.
+- Si aucun niveau n'est atteint à l'échéance, le sens du mouvement tranche.
+- La comparaison se fait sur les **clôtures** : un niveau touché en séance seulement est ignoré.
+- Sans donnée fiable, la prévision n'est pas jugée.
+- Les avis du 23/12/2026, publiés avant cet ajout, utilisent la même formule sur la volatilité
+  enregistrée ce jour-là ; l'interface le signale.
+
+La page **Historique** colore chaque jour de publication : **vert** si la majorité des prévisions du
+jour est gagnée (4 sur 7), **rouge** si la majorité est perdue, **gris** tant qu'aucune majorité
+n'est acquise. Une couleur acquise ne change plus. Seule la première prévision de chaque marché
+compte par jour. Le taux vaut gagnées / (gagnées + perdues).
+
+La page **Vérification** pose une question plus stricte : le scénario exact s'est-il réalisé ?
+
+Stockage : niveaux dans `predictions`, résultats dans `outcomes`, tous deux en ajout seul. Les
+constantes sont dans `niveaux.py`.
+
+## Consulter le suivi partout (site)
+
+La tâche GitHub reconstruit après chaque passage un site en lecture seule avec les mêmes écrans
+(`python -m observatoire.site _site` pour l'essayer). Pour l'activer :
+
+1. Dans le dépôt : **Settings**, en bas de **General**, **Change visibility**, **Make public**.
+   GitHub Pages est réservé aux dépôts publics avec un compte gratuit. Le code et les prévisions
+   deviennent visibles par tous ; les Secrets Telegram restent cachés.
+2. **Settings**, **Pages**, **Source** : **GitHub Actions**.
+3. **Actions**, **Avis quotidien**, **Run workflow**, mode **analyse**.
+
+Adresse : `https://<utilisateur>.github.io/macro-observatoire/`. Le lien est ensuite ajouté au
+message Telegram. Le haut de page affiche la date de mise à jour et un avertissement au-delà de
+36 heures.
 
 ## Limites
 
@@ -163,6 +206,9 @@ src/observatoire/
 ├── evaluate.py   résultats observés après coup
 ├── store.py      SQLite en ajout seul
 ├── service.py    enchaînement, planification, synchronisation
+├── niveaux.py    take profit et stop loss simulés
+├── suivi.py      calendrier et couleur du jour
+├── site.py       version en ligne, en lecture seule
 ├── portable.py   historique en fichiers, fusionnable
 ├── cloud.py      analyse quotidienne sur GitHub
 ├── notify.py     Telegram

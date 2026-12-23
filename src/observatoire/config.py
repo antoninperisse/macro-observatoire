@@ -28,6 +28,7 @@ class Env(BaseSettings):
 
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
+    obs_site_url: str = ""  # ajoute au message quand le suivi est en ligne
     obs_port: int = 8420
     obs_data_dir: Path = PROJECT_ROOT / "data"
 

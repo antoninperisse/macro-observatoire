@@ -19,15 +19,19 @@ from observatoire.catalog import ASSETS, MACROS, SERIES, SOURCES
 from observatoire.config import Env, Prefs
 from observatoire.evaluate import statistics
 from observatoire.model import MODEL_VERSION
+from observatoire.niveaux import with_levels
 from observatoire.service import AnalysisError, Service
+from observatoire.suivi import month_view
 
 WEB = Path(__file__).parent / "web"
 log = logging.getLogger(__name__)
 
 PRED_SQL = """
 SELECT p.*, r.issued_at, e.evaluated_at, e.result_date, e.result_value, e.return_pct,
-       e.realized, e.confirmed, e.gap_pct
+       e.realized, e.confirmed, e.gap_pct,
+       o.closed_at, o.exit_date, o.exit_value, o.exit_pct, o.reason, o.won
 FROM predictions p JOIN runs r ON r.id = p.run_id LEFT JOIN evaluations e ON e.prediction_id = p.id
+LEFT JOIN outcomes o ON o.prediction_id = p.id
 """
 
 
@@ -78,7 +82,8 @@ def create_app(service: Service | None = None, scheduler: bool = True) -> FastAP
         rid = run["id"]
         obs = st.query("SELECT * FROM observations WHERE run_id=? ORDER BY id", (rid,))
         return {**run, "observations": obs,
-                "predictions": st.query(PRED_SQL + "WHERE p.run_id=? ORDER BY p.id", (rid,))}
+                "predictions": [with_levels(p) for p in st.query(
+                    PRED_SQL + "WHERE p.run_id=? ORDER BY p.id", (rid,))]}
 
     @app.get("/api/status")
     def status():
@@ -122,6 +127,14 @@ def create_app(service: Service | None = None, scheduler: bool = True) -> FastAP
         if not row:
             raise HTTPException(404, "Analyse introuvable.")
         return run_detail(st, row)
+
+    @app.get("/api/calendar")
+    def calendar(month: str | None = None):
+        prefs, _, st = store()
+        try:
+            return month_view(st, month, datetime.now(UTC), prefs.timezone)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get("/api/evaluation")
     def evaluation():

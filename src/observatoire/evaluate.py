@@ -23,20 +23,28 @@ def gap_to_scenario(scenario: str, ret: float, band: float) -> float:
     return ret - band if ret > band else ret + band if ret < -band else 0.0
 
 
+def unusable(pred: dict, obs: Observation | None) -> str:
+    """Pourquoi les donnees ne permettent pas de juger cette prevision ("" si elles suffisent)."""
+    if obs is None or obs.error or not obs.points:
+        return "Résultat indisponible à la source."
+    if obs.source != pred["source"]:
+        return "Source différente de celle de la prévision."
+    ref_now = dict(obs.points).get(date.fromisoformat(pred["ref_date"]))
+    if ref_now is None:
+        return "Cours de référence absent de la source : comparaison impossible."
+    if abs(ref_now / pred["ref_value"] - 1) * 100 > MAX_REVISION_PCT:
+        return "Cours de référence révisé par la source : comparaison non fiable."
+    return ""
+
+
 def evaluate(pred: dict, obs: Observation | None, now: datetime) -> tuple[dict | None, str]:
     """Renvoie (evaluation, raison). Sans donnee probante : None et la raison."""
     due = date.fromisoformat(pred["due_date"])
     if now.date() <= due:
         return None, "Horizon non atteint."
-    if obs is None or obs.error or not obs.points:
-        return None, "Résultat indisponible à la source."
-    if obs.source != pred["source"]:
-        return None, "Source différente de celle de la prévision."
-    ref_now = dict(obs.points).get(date.fromisoformat(pred["ref_date"]))
-    if ref_now is None:
-        return None, "Cours de référence absent de la source : comparaison impossible."
-    if abs(ref_now / pred["ref_value"] - 1) * 100 > MAX_REVISION_PCT:
-        return None, "Cours de référence révisé par la source : comparaison non fiable."
+    why = unusable(pred, obs)
+    if why:
+        return None, why
     found = next(((d, v) for d, v in obs.points if d >= due), None)
     if found is None:
         return None, "Clôture d'échéance pas encore publiée."

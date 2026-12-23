@@ -15,6 +15,7 @@ from observatoire.catalog import MACROS, SERIES
 from observatoire.config import PROJECT_ROOT, Env, Prefs, PrefsStore
 from observatoire.demo import fetch_demo
 from observatoire.model import MODEL_VERSION, TAIL, daily_view, forecast
+from observatoire.niveaux import close, levels, with_levels
 from observatoire.portable import HistoryError, import_history
 from observatoire.sources import Observation, fetch_live
 from observatoire.store import Store
@@ -90,10 +91,12 @@ class Service:
 
     def _run(self, prefs: Prefs, mode: str, store: Store, trigger: str, now: datetime,
              schedule_key: str | None) -> int:
-        pending = self._due(store, now)
-        ids = list(dict.fromkeys([*prefs.assets, *MACROS, *(p["asset_id"] for p in pending)]))
+        pending, opened = self._due(store, now), self._open(store)
+        ids = list(dict.fromkeys([*prefs.assets, *MACROS,
+                                  *(p["asset_id"] for p in [*pending, *opened])]))
         data = self.collect(ids, prefs, mode, now)
         self._evaluate(store, pending, data, now)
+        self._close(store, opened, data, now)
 
         macro = {k: data[k].points for k in MACROS if data[k].status(now) == "ok"}
         forecasts, predictions, failures = [], [], {}
@@ -115,6 +118,7 @@ class Service:
                 "scenario": f.scenario, "score": f.score, "confidence": f.confidence,
                 "coverage": f.coverage, "band_pct": f.band_pct, "range_pct": f.range_pct,
                 "rationale": f.rationale, "signals": f.signals,
+                **levels(f.scenario, f.range_pct),
             })
         if not forecasts:
             raise AnalysisError("Aucun marché exploitable : toutes les sources de cours sont "
@@ -147,6 +151,22 @@ class Service:
             "WHERE e.id IS NULL AND p.due_date < ?", (now.date().isoformat(),))
 
     @staticmethod
+    def _open(store: Store) -> list[dict]:
+        return store.query("SELECT p.* FROM predictions p LEFT JOIN outcomes o "
+                           "ON o.prediction_id = p.id WHERE o.id IS NULL")
+
+    @staticmethod
+    def _close(store: Store, opened: list[dict], data: dict, now: datetime) -> int:
+        """Un niveau peut etre atteint avant l'echeance : on regarde a chaque analyse."""
+        done = 0
+        for p in opened:
+            result, _ = close(p, data.get(p["asset_id"]), now)
+            if result:
+                store.add("outcomes", result)
+                done += 1
+        return done
+
+    @staticmethod
     def _evaluate(store: Store, pending: list[dict], data: dict, now: datetime) -> dict:
         done, reasons = 0, {}
         for p in pending:
@@ -164,11 +184,13 @@ class Service:
             raise AnalysisError("Une analyse est déjà en cours.")
         try:
             prefs, mode, store = self.context()
-            pending = self._due(store, now)
-            if not pending:
-                return {"evaluated": 0, "waiting": {}}
-            data = self.collect(sorted({p["asset_id"] for p in pending}), prefs, mode, now)
-            return self._evaluate(store, pending, data, now)
+            pending, opened = self._due(store, now), self._open(store)
+            ids = sorted({p["asset_id"] for p in [*pending, *opened]})
+            if not ids:
+                return {"evaluated": 0, "closed": 0, "waiting": {}}
+            data = self.collect(ids, prefs, mode, now)
+            return {**self._evaluate(store, pending, data, now),
+                    "closed": self._close(store, opened, data, now)}
         finally:
             self.lock.release()
 
@@ -180,6 +202,11 @@ class Service:
         store = self.stores["demo"]
         with self.lock:
             if store.one("SELECT id FROM runs LIMIT 1"):
+                if not store.one("SELECT id FROM outcomes LIMIT 1"):  # demo d'avant les niveaux
+                    now = datetime.now(UTC)
+                    opened = self._open(store)
+                    self._close(store, opened, fetch_demo(
+                        sorted({p["asset_id"] for p in opened}), now), now)
                 return
             prefs = Prefs(data_mode="demo")
             today = datetime.now(UTC).date()
@@ -198,8 +225,10 @@ class Service:
         bad = store.query("SELECT series_id FROM observations WHERE run_id=? AND status<>'ok'",
                           (run_id,))
         local = datetime.fromisoformat(run["issued_at"]).astimezone(ZoneInfo(run["timezone"]))
-        text = notify.build_message({**run, "issued_at": local.isoformat()}, preds,
-                                    [SERIES[b["series_id"]].name for b in bad], mode == "demo")
+        text = notify.build_message({**run, "issued_at": local.isoformat()},
+                                    [with_levels(p) for p in preds],
+                                    [SERIES[b["series_id"]].name for b in bad], mode == "demo",
+                                    self.env.obs_site_url)
         ok, message = notify.send(self.env, text)
         self._log_notification(store, run_id, "daily", ok, message, now)
         return ok, message

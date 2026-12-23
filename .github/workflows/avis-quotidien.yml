@@ -1,6 +1,9 @@
 name: Avis quotidien
 
 on:
+  push:
+    branches: [main]
+    paths: ["src/**", ".github/workflows/**"]
   schedule:
     # Heures UTC. L'application verifie elle-meme l'heure de Paris : un passage trop tot ne fait
     # rien, un passage de trop non plus. GitHub saute parfois des passages : d'ou leur nombre.
@@ -15,13 +18,17 @@ on:
         default: test
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: avis-quotidien
 
 jobs:
   avis:
+    if: github.event_name != 'push'
+    permissions:
+      contents: write
+      pages: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -40,8 +47,13 @@ jobs:
 
       - name: Analyser et notifier
         if: inputs.mode != 'test'
-        run: python -m observatoire.cloud
+        run: |
+          # Lien ajoute au message seulement si le site est active.
+          OBS_SITE_URL=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url 2>/dev/null) || OBS_SITE_URL=
+          export OBS_SITE_URL
+          python -m observatoire.cloud
         env:
+          GH_TOKEN: ${{ github.token }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 
@@ -56,3 +68,38 @@ jobs:
           git commit -q -m "Historique du $(TZ=Europe/Paris date +%d/%m/%Y)"
           git pull -q --rebase --autostash
           git push -q
+
+  # Suivi consultable partout. Sans effet tant que GitHub Pages n'est pas active.
+  site:
+    needs: avis
+    if: always() && inputs.mode != 'test'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment: github-pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - id: pages
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/pages" --silent 2>/dev/null; then echo "on=1" >> "$GITHUB_OUTPUT"
+          else echo "Site non active : Settings > Pages > Source > GitHub Actions." >> "$GITHUB_STEP_SUMMARY"; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@v7
+        if: steps.pages.outputs.on
+        with:
+          ref: main  # avec l'avis qui vient d'etre enregistre
+      - uses: actions/setup-python@v7
+        if: steps.pages.outputs.on
+        with:
+          python-version: "3.13"
+      - if: steps.pages.outputs.on
+        run: pip install -q -e . && python -m observatoire.site _site
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.pages.outputs.on
+        with:
+          path: _site
+      - uses: actions/deploy-pages@v5
+        if: steps.pages.outputs.on

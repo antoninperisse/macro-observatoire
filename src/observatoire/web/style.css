@@ -84,7 +84,7 @@ section { margin-top: 32px; }
 .conf i.on { background: var(--ink); }
 .missing { grid-template-columns: 190px 1fr; }
 details { margin-top: 8px; }
-summary { cursor: pointer; color: var(--accent); font-size: 13px; width: max-content; }
+summary { cursor: pointer; color: var(--accent); font-size: 13px; width: fit-content; }
 .signals { width: 100%; margin-top: 8px; font-size: 13px; }
 
 table { border-collapse: collapse; width: 100%; }
@@ -139,3 +139,46 @@ code { background: var(--sunk); padding: 1px 5px; border-radius: 4px; font-size:
 .two > *, .day > * { min-width: 0; }
 @media (max-width: 1000px) { .two { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 720px) { nav { scrollbar-width: none; justify-content: space-between; } nav a { padding: 0 4px; font-size: 14px; } }
+
+/* Calendrier de suivi */
+:root { --win: #a9dcb3; --loss: #f0b1b1; }
+@media (prefers-color-scheme: dark) { :root { --win: #2c6f40; --loss: #8a3537; } }
+.goals { margin: 0; display: grid; gap: 2px; } .goals div { display: flex; gap: 8px; } .goals dt { font-weight: 600; min-width: 78px; } .goals dd { margin: 0; }
+.goals + .proof { margin-top: 10px; }
+.rules span svg { vertical-align: -1px; }
+:root { --cal-green: #bfe6c6; --cal-red: #f5c4c4; --cal-gray: #dfe5ea; --cal-ink: #14212d; }
+@media (prefers-color-scheme: dark) { :root { --cal-green: #1f5a30; --cal-red: #7a2c2e; --cal-gray: #2a3743; --cal-ink: #eef3f7; } }
+.wait { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.follow { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 36px; align-items: start; }
+.calhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
+.calhead h2 { margin: 0; font-size: 19px; }
+.calhead h2::first-letter { text-transform: uppercase; }
+.step { padding: 9px 0; white-space: nowrap; } .step.off { color: var(--axis); }
+.grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.dow { color: var(--muted); font-size: 13px; margin-bottom: 5px; } .dow div { padding-left: 8px; }
+.cell { min-height: 74px; border-radius: 5px; padding: 6px 8px; display: flex; flex-direction: column; justify-content: space-between;
+  color: var(--cal-ink); text-decoration: none; background: var(--cal-gray); }
+.cell.green { background: var(--cal-green); } .cell.red { background: var(--cal-red); }
+.cell.none { color: var(--muted); } .cell.future { background: none; border: 1px solid var(--line); color: var(--muted); }
+a.cell:hover { box-shadow: 0 0 0 1px var(--ink); }
+.cell[aria-current] { box-shadow: 0 0 0 2px var(--ink); }
+.cell .n { font-size: 13px; } .cell .n.today { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.marks { display: flex; flex-wrap: wrap; gap: 0 9px; font-size: 14px; }
+.legend, .rules { list-style: none; padding: 0; margin: 0 0 8px; }
+.legend li, .rules li { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; }
+.legend i { min-height: 0; width: 22px; height: 22px; padding: 0; flex: none; }
+.rules { margin-top: 8px; } .rules svg { flex: none; }
+.chip { display: inline-block; border-radius: 4px; padding: 1px 9px; margin-right: 4px; font-size: 13px; font-weight: 600; background: var(--cal-gray); color: var(--cal-ink); }
+.chip.green { background: var(--cal-green); } .chip.red { background: var(--cal-red); }
+#detail h2 { scroll-margin-top: 80px; } #detail h2:focus { outline: none; }
+.asset.followed { grid-template-columns: 170px minmax(0, 1fr) 245px 235px; }
+.list > .asset.followed:first-child { border-top: 0; }
+.proof { margin: 0; display: grid; gap: 8px; } .proof dt { font-weight: 600; } .proof dd { margin: 0; }
+@media (max-width: 1000px) { .follow { grid-template-columns: minmax(0, 1fr); } .asset.followed { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+@media (max-width: 720px) {
+  .asset.followed { grid-template-columns: minmax(0, 1fr); } #detail h2 { scroll-margin-top: 12px; }
+  .grid { gap: 3px; } .cell { min-height: 58px; padding: 4px; } .dow div { padding-left: 4px; }
+  .marks { font-size: 11px; gap: 0 5px; } .step { font-size: 13px; }
+}
+@media (max-width: 720px) { .sim.shown { display: block; white-space: nowrap; font-size: 12px; } }
+@media (max-width: 720px) { .wide { display: none; } }

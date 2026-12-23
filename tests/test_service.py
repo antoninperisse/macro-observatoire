@@ -143,4 +143,4 @@ def test_aucune_route_d_ordre(service):
     paths = {r.path for r in create_app(service, scheduler=False).routes}
     assert paths == {"/", "", "/api/status", "/api/runs", "/api/runs/{ref}", "/api/evaluation",
                      "/api/settings", "/api/run", "/api/evaluate", "/api/sources/check",
-                     "/api/notify/test", "/api/sync"}
+                     "/api/notify/test", "/api/sync", "/api/calendar"}

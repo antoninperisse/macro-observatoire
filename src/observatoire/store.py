@@ -8,7 +8,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-_IMMUTABLE = ("runs", "observations", "predictions", "evaluations")
+_IMMUTABLE = ("runs", "observations", "predictions", "evaluations", "outcomes")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -28,13 +28,18 @@ CREATE TABLE IF NOT EXISTS predictions (
   horizon_days INTEGER NOT NULL, scenario TEXT NOT NULL, score REAL NOT NULL,
   confidence TEXT NOT NULL, coverage REAL NOT NULL, band_pct REAL NOT NULL,
   range_pct REAL NOT NULL, rationale TEXT NOT NULL, signals TEXT NOT NULL,
-  counted INTEGER NOT NULL
+  counted INTEGER NOT NULL, tp_pct REAL, sl_pct REAL
 );
 CREATE TABLE IF NOT EXISTS evaluations (
   id INTEGER PRIMARY KEY, prediction_id INTEGER NOT NULL UNIQUE REFERENCES predictions(id),
   evaluated_at TEXT NOT NULL, source TEXT NOT NULL, result_date TEXT NOT NULL,
   result_value REAL NOT NULL, return_pct REAL NOT NULL, realized TEXT NOT NULL,
   confirmed INTEGER NOT NULL, gap_pct REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS outcomes (
+  id INTEGER PRIMARY KEY, prediction_id INTEGER NOT NULL UNIQUE REFERENCES predictions(id),
+  closed_at TEXT NOT NULL, source TEXT NOT NULL, exit_date TEXT NOT NULL,
+  exit_value REAL NOT NULL, exit_pct REAL NOT NULL, reason TEXT NOT NULL, won INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY, run_id INTEGER, at TEXT NOT NULL, kind TEXT NOT NULL,
@@ -56,6 +61,11 @@ class Store:
         self._write = threading.RLock()
         with self.connect() as db:
             db.executescript(_SCHEMA)
+            # Bases creees avant les niveaux : colonnes ajoutees vides, lignes intactes.
+            known = {r["name"] for r in db.execute("PRAGMA table_info(predictions)")}
+            for col in ("tp_pct", "sl_pct"):
+                if col not in known:
+                    db.execute(f"ALTER TABLE predictions ADD COLUMN {col} REAL")
             for table in _IMMUTABLE:
                 for op in ("UPDATE", "DELETE"):
                     db.execute(
