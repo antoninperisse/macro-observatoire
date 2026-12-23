@@ -61,12 +61,12 @@ Telegram et range chaque avis dans `historique/`. Le PC ne sert plus qu'à consu
    quotidienne tourne en ligne ». Le PC cesse alors d'analyser et de notifier tout seul, et récupère
    l'historique toutes les 30 minutes.
 
-L'avis part après 8 h, heure de Paris. GitHub peut avoir du retard ; trois passages sont prévus et un
-seul avis est publié par jour. En cas d'échec, GitHub t'écrit par e-mail et la page **Actions** donne
+L'avis part après 8 h, heure de Paris. GitHub peut retarder ou sauter des passages : dix sont
+prévus par jour, et un seul avis est publié. En cas d'échec, GitHub t'écrit par e-mail et la page **Actions** donne
 la raison.
 
 Les réglages en ligne sont dans `config-en-ligne.json`, séparés de ceux du PC. Pour une heure plus
-tardive que 10 h, décale aussi la ligne `cron` de la tâche (heures UTC). Une analyse lancée à la main
+tardive que 10 h, décale aussi les lignes `cron` de la tâche (heures UTC). Une analyse lancée à la main
 sur le PC reste sur le PC.
 
 Pour revenir au PC : décoche la case, puis désactive la tâche dans **Actions**.

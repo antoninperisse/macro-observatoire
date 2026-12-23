@@ -3,8 +3,9 @@ name: Avis quotidien
 on:
   schedule:
     # Heures UTC. L'application verifie elle-meme l'heure de Paris : un passage trop tot ne fait
-    # rien, un passage de trop non plus. Les suivants servent aussi de nouvel essai.
-    - cron: "7 6,7,8 * * *"
+    # rien, un passage de trop non plus. GitHub saute parfois des passages : d'ou leur nombre.
+    - cron: "13,43 6-9 * * *"
+    - cron: "13 12,15 * * *"
   workflow_dispatch:
     inputs:
       mode:
